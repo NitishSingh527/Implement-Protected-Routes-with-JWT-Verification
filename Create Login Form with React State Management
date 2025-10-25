@@ -1,0 +1,383 @@
+import React, { useState, useEffect, useCallback } from 'react';
+import { LogIn, Lock, Unlock, Zap, XCircle } from 'lucide-react';
+
+// --- SIMULATED BACKEND LOGIC & UTILITIES (In a real app, this would be on the server) ---
+
+// Constants for simulation
+const SECRET_KEY = "my_super_secret_key_for_jwt_2025";
+const DUMMY_USER = { username: 'testuser', password: 'password123', id: 101 };
+const TOKEN_LIFESPAN_MS = 3600000; // 1 hour
+
+/**
+ * Helper to Base64 URL encode a string (simulating JWT segment encoding).
+ * @param {object} obj - The object to encode.
+ * @returns {string} The Base64 URL encoded string.
+ */
+const base64UrlEncode = (obj) => {
+  const str = JSON.stringify(obj);
+  return btoa(str) // Regular Base64
+    .replace(/\+/g, '-') // Convert + to -
+    .replace(/\//g, '_') // Convert / to _
+    .replace(/=+$/, ''); // Remove trailing =
+};
+
+/**
+ * Helper to Base64 URL decode a string.
+ * @param {string} str - The encoded string.
+ * @returns {object | null} The decoded object or null on failure.
+ */
+const base64UrlDecode = (str) => {
+  try {
+    // Add necessary padding for correct decoding
+    let base64 = str.replace(/-/g, '+').replace(/_/g, '/');
+    while (base64.length % 4) {
+      base64 += '=';
+    }
+    const jsonStr = atob(base64);
+    return JSON.parse(jsonStr);
+  } catch (e) {
+    console.error("Decoding error:", e);
+    return null;
+  }
+};
+
+/**
+ * Generates a SIMULATED JWT token.
+ * Token format: base64(header).base64(payload).SECRET_KEY (Secret used for 'signature' check)
+ * @returns {string} The simulated JWT token.
+ */
+const generateToken = (user) => {
+  const header = { alg: 'HS256', typ: 'JWT' };
+  const payload = {
+    userId: user.id,
+    username: user.username,
+    iat: Date.now(),
+    exp: Date.now() + TOKEN_LIFESPAN_MS,
+  };
+  const encodedHeader = base64UrlEncode(header);
+  const encodedPayload = base64UrlEncode(payload);
+
+  // The third part is the "signature", which we simulate by just appending the secret.
+  return `${encodedHeader}.${encodedPayload}.${SECRET_KEY}`;
+};
+
+/**
+ * Middleware simulation: Verifies the token and extracts user data.
+ * @param {string} token - The Bearer token string.
+ * @returns {{isValid: boolean, user?: object, message: string}} Verification result.
+ */
+const verifyToken = (token) => {
+  if (!token) {
+    return { isValid: false, message: 'Authorization token not provided.' };
+  }
+
+  // 1. Check token structure and signature (simulated)
+  const parts = token.split('.');
+  if (parts.length !== 3) {
+    return { isValid: false, message: 'Invalid token structure.' };
+  }
+
+  const [encodedHeader, encodedPayload, signature] = parts;
+
+  // 2. Check the simulated signature
+  if (signature !== SECRET_KEY) {
+    return { isValid: false, message: 'Token signature is invalid (Unauthorized).' };
+  }
+
+  // 3. Decode payload
+  const payload = base64UrlDecode(encodedPayload);
+  if (!payload || !payload.exp) {
+    return { isValid: false, message: 'Invalid token payload.' };
+  }
+
+  // 4. Check expiration time
+  if (payload.exp < Date.now()) {
+    return { isValid: false, message: 'Token has expired.' };
+  }
+
+  // Success
+  return {
+    isValid: true,
+    user: { id: payload.userId, username: payload.username, iat: payload.iat },
+    message: 'Token is valid.',
+  };
+};
+
+/**
+ * API Simulation: Login endpoint.
+ */
+const apiLogin = async (username, password) => {
+  return new Promise((resolve) => {
+    setTimeout(() => {
+      if (username === DUMMY_USER.username && password === DUMMY_USER.password) {
+        const token = generateToken(DUMMY_USER);
+        resolve({ success: true, token, message: 'Login successful. JWT token issued.' });
+      } else {
+        resolve({ success: false, message: 'Invalid username or password.' });
+      }
+    }, 500);
+  });
+};
+
+/**
+ * API Simulation: Public endpoint.
+ */
+const apiGetPublicData = async () => {
+  return new Promise((resolve) => {
+    setTimeout(() => {
+      resolve({ success: true, data: 'This data is publicly accessible by anyone.' });
+    }, 300);
+  });
+};
+
+/**
+ * API Simulation: Protected endpoint (with token verification middleware).
+ * @param {string | null} token - The JWT token from the Authorization header (or null).
+ */
+const apiGetProtectedData = async (token) => {
+  return new Promise((resolve) => {
+    setTimeout(() => {
+      // --- This is where the middleware logic runs on the server ---
+      const verificationResult = verifyToken(token);
+
+      if (verificationResult.isValid) {
+        // Success: Route handler logic runs
+        resolve({
+          success: true,
+          data: `Welcome, ${verificationResult.user.username}! This is sensitive data. Token issued at: ${new Date(verificationResult.user.iat).toLocaleTimeString()}`,
+          user: verificationResult.user
+        });
+      } else {
+        // Failure: Middleware blocks access
+        resolve({
+          success: false,
+          status: 401,
+          message: `Access Denied: ${verificationResult.message}`
+        });
+      }
+    }, 500);
+  });
+};
+
+// --- REACT COMPONENT ---
+
+const StatusDisplay = ({ status }) => {
+  const baseClasses = "p-3 mt-4 rounded-lg shadow-lg flex items-center";
+  if (!status) return null;
+
+  const type = status.success ? 'success' : 'error';
+  const color = status.success ? 'bg-green-100 border-green-400 text-green-700' : 'bg-red-100 border-red-400 text-red-700';
+  const Icon = status.success ? Zap : XCircle;
+
+  return (
+    <div className={`${baseClasses} ${color} transition-all duration-300`}>
+      <Icon className="w-5 h-5 mr-3 flex-shrink-0" />
+      <div className="text-sm font-medium">
+        <strong className="block text-base mb-1">{type === 'success' ? 'Success' : 'Error'} ({status.status || (type === 'success' ? 200 : 401)})</strong>
+        <p>{status.message}</p>
+        {status.data && <p className="mt-1 font-mono text-xs bg-opacity-30 p-1 rounded">Data: {status.data}</p>}
+      </div>
+    </div>
+  );
+};
+
+const App = () => {
+  const [token, setToken] = useState(null);
+  const [username, setUsername] = useState(DUMMY_USER.username);
+  const [password, setPassword] = useState(DUMMY_USER.password);
+  const [isLoading, setIsLoading] = useState(false);
+  const [status, setStatus] = useState(null);
+
+  // Function to handle the login process
+  const handleLogin = async (e) => {
+    e.preventDefault();
+    setIsLoading(true);
+    setStatus(null);
+
+    const result = await apiLogin(username, password);
+
+    if (result.success) {
+      setToken(result.token);
+      setStatus({ success: true, message: result.message, data: `Token set: ${result.token.substring(0, 20)}...` });
+    } else {
+      setToken(null);
+      setStatus({ success: false, message: result.message, status: 403 });
+    }
+    setIsLoading(false);
+  };
+
+  // Function to call the unprotected route
+  const handlePublicRequest = useCallback(async () => {
+    setIsLoading(true);
+    setStatus(null);
+    const result = await apiGetPublicData();
+    setStatus({
+      success: result.success,
+      message: 'Public data retrieved successfully.',
+      data: result.data,
+      status: 200
+    });
+    setIsLoading(false);
+  }, []);
+
+  // Function to call the protected route WITH the current token
+  const handleProtectedRequest = useCallback(async () => {
+    setIsLoading(true);
+    setStatus(null);
+    const result = await apiGetProtectedData(token);
+
+    if (result.success) {
+      setStatus({
+        success: true,
+        message: 'Protected route access successful.',
+        data: result.data,
+        status: 200
+      });
+    } else {
+      setStatus({
+        success: false,
+        message: result.message,
+        status: result.status
+      });
+    }
+    setIsLoading(false);
+  }, [token]);
+
+  // Function to call the protected route WITHOUT a token (null token)
+  const handleProtectedRequestNoToken = useCallback(async () => {
+    setIsLoading(true);
+    setStatus(null);
+    const result = await apiGetProtectedData(null); // Explicitly pass null
+
+    setStatus({
+      success: false,
+      message: result.message,
+      status: result.status
+    });
+    setIsLoading(false);
+  }, []);
+
+
+  return (
+    <div className="min-h-screen bg-gray-50 flex items-center justify-center p-4 font-sans">
+      <div className="w-full max-w-4xl bg-white p-8 rounded-xl shadow-2xl border border-gray-100">
+        <h1 className="text-3xl font-bold mb-6 text-gray-800 flex items-center">
+          <Lock className="w-6 h-6 mr-2 text-indigo-600" />
+          JWT Route Protection Simulator
+        </h1>
+        <p className="mb-6 text-gray-600">
+          Simulating client-server authentication flow. The "backend" (API functions) enforces token verification for the protected route.
+        </p>
+
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
+          {/* Column 1: Login */}
+          <div className="lg:col-span-1 p-6 bg-indigo-50 rounded-xl shadow-inner h-full">
+            <h2 className="text-xl font-semibold mb-4 text-indigo-700 flex items-center">
+              <LogIn className="w-5 h-5 mr-2" />
+              1. Get Token (Login)
+            </h2>
+            <p className="text-sm text-indigo-600 mb-4">
+              Use **testuser** / **password123**
+            </p>
+            <form onSubmit={handleLogin} className="space-y-4">
+              <input
+                type="text"
+                placeholder="Username"
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
+                className="w-full p-2 border border-indigo-300 rounded-lg focus:ring-indigo-500 focus:border-indigo-500"
+                required
+              />
+              <input
+                type="password"
+                placeholder="Password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                className="w-full p-2 border border-indigo-300 rounded-lg focus:ring-indigo-500 focus:border-indigo-500"
+                required
+              />
+              <button
+                type="submit"
+                className="w-full bg-indigo-600 text-white p-2 rounded-lg font-semibold hover:bg-indigo-700 transition duration-150 shadow-md disabled:opacity-50"
+                disabled={isLoading}
+              >
+                {isLoading ? 'Loading...' : 'Login & Get JWT'}
+              </button>
+            </form>
+            <div className="mt-4 text-xs font-mono text-gray-600 break-words max-h-24 overflow-auto bg-white p-2 rounded-lg shadow-sm">
+                Token Status: {token ? 'Valid Token Available' : 'No Token'}
+            </div>
+            {token && (
+                 <button
+                    onClick={() => { setToken(null); setStatus(null); }}
+                    className="w-full mt-2 text-sm text-red-600 hover:text-red-800 transition duration-150"
+                 >
+                    Clear Token
+                 </button>
+            )}
+          </div>
+
+          {/* Column 2: Test Routes */}
+          <div className="lg:col-span-2 space-y-6">
+            <div className="p-6 bg-gray-100 rounded-xl shadow-inner">
+              <h2 className="text-xl font-semibold mb-4 text-gray-800 flex items-center">
+                <Unlock className="w-5 h-5 mr-2 text-green-600" />
+                2. Test Public Route
+              </h2>
+              <p className="text-sm text-gray-600 mb-4">
+                This endpoint does not require the JWT token (always succeeds).
+              </p>
+              <button
+                onClick={handlePublicRequest}
+                className="w-full bg-green-500 text-white p-3 rounded-lg font-semibold hover:bg-green-600 transition duration-150 shadow-md disabled:opacity-50"
+                disabled={isLoading}
+              >
+                Access Public Route
+              </button>
+            </div>
+
+            <div className="p-6 bg-gray-100 rounded-xl shadow-inner">
+              <h2 className="text-xl font-semibold mb-4 text-gray-800 flex items-center">
+                <Lock className="w-5 h-5 mr-2 text-red-600" />
+                3. Test Protected Route
+              </h2>
+              <p className="text-sm text-gray-600 mb-4">
+                This endpoint requires a valid JWT token to be sent in the header.
+              </p>
+              <div className="space-y-3">
+                <button
+                  onClick={handleProtectedRequest}
+                  className={`w-full p-3 rounded-lg font-semibold transition duration-150 shadow-md disabled:opacity-50 ${
+                    token
+                      ? 'bg-blue-600 text-white hover:bg-blue-700'
+                      : 'bg-gray-400 text-gray-800 cursor-not-allowed'
+                  }`}
+                  disabled={isLoading || !token}
+                >
+                  Access Protected Route (With Current Token)
+                </button>
+                <button
+                  onClick={handleProtectedRequestNoToken}
+                  className="w-full bg-red-500 text-white p-3 rounded-lg font-semibold hover:bg-red-600 transition duration-150 shadow-md disabled:opacity-50"
+                  disabled={isLoading}
+                >
+                  Access Protected Route (NO Token Sent)
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Column 3: Response Status */}
+        <div className="mt-8 pt-6 border-t border-gray-200">
+          <h2 className="text-2xl font-bold text-gray-800">
+            API Response Status
+          </h2>
+          <StatusDisplay status={status} />
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export default App;
